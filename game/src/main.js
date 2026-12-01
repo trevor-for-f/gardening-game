@@ -1,121 +1,93 @@
-// Sunny Patch entry point: boots the canvas, runs the loop, and wires the
-// screens together. Also reads ?shot=<name>&seed=<n> for screenshot scenes.
-
-import { createGame, endDay, seasonOf } from './state.js';
+// Sunny Patch — boot, main loop, HiDPI scaling, ?shot= scenes.
+import { createGame, setMessage } from './state.js';
 import { render } from './render.js';
-import { bindInput } from './input.js';
+import { attachInput } from './input.js';
 import { applyShot } from './shots.js';
-import { sfx, setMuted } from './audio.js';
-import * as ui from './ui.js';
+import { setMuted } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seed = Number(params.get('seed') || '1') || 1;
+const LOGICAL_W = 1280;
+const LOGICAL_H = 800;
 
-let g = createGame(seed);
-
-// Best season, kept on this machine only.
-try {
-  const saved = Number(window.localStorage.getItem('sunny-patch-best') || '0');
-  if (Number.isFinite(saved)) g.best = saved;
-} catch {
-  // Private browsing or a host that blocks storage: play on without it.
-}
-
-function saveBest() {
-  try {
-    window.localStorage.setItem('sunny-patch-best', String(Math.max(g.best, g.earned)));
-  } catch {
-    // Storage unavailable: the score still shows for this session.
-  }
-}
-
-function start() {
-  const fresh = createGame(seed);
-  fresh.best = g.best;
-  fresh.muted = g.muted;
-  try {
-    const saved = Number(window.localStorage.getItem('sunny-patch-best') || '0');
-    if (Number.isFinite(saved)) fresh.best = Math.max(fresh.best, saved);
-  } catch { /* see above */ }
-  // Reset in place: the input handlers and the loop close over this same
-  // object, so a fresh game must keep its identity.
-  Object.keys(g).forEach((k) => delete g[k]);
-  Object.assign(g, fresh);
-  g.screen = 'play';
-  g.weatherNote = 'A bright morning over Sunny Patch.';
-  setMuted(g.muted);
-  sfx.day();
-}
-
-const hooks = {
-  start,
-  nextDay() {
-    g.screen = 'play';
-    sfx.day();
-  },
-  again() {
-    saveBest();
-    start();
-  },
-  endDay() {
-    endDay(g);
-    saveBest();
-    if (g.screen === 'over') {
-      if (g.won) sfx.win();
-      else sfx.lose();
-    } else {
-      sfx.day();
-    }
-  },
-};
-
-bindInput(canvas, g, hooks);
-
-if (shot) {
-  applyShot(g, shot);
-  // Screenshot scenes render one settled frame: particles and floats are
-  // pre-aged in the scene, so the picture is stable shot to shot.
-  g.time = 1200;
-}
-
-// HiDPI: render at device pixels, laid out in 1280x800 logical pixels.
+// Letterbox the 1280x800 canvas into the window, keeping its aspect.
 function fitCanvas() {
+  const scale = Math.min(window.innerWidth / LOGICAL_W, window.innerHeight / LOGICAL_H);
+  const w = Math.floor(LOGICAL_W * scale);
+  const h = Math.floor(LOGICAL_H * scale);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  canvas.style.left = `${Math.floor((window.innerWidth - w) / 2)}px`;
+  canvas.style.top = `${Math.floor((window.innerHeight - h) / 2)}px`;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = ui.W * dpr;
-  canvas.height = ui.H * dpr;
+  canvas.width = Math.floor(LOGICAL_W * dpr);
+  canvas.height = Math.floor(LOGICAL_H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
-fitCanvas();
+
+const g = createGame();
+
+// Best season, kept across sessions (guarded: storage may be unavailable).
+try {
+  const saved = Number(window.localStorage.getItem('sunnyPatchBest') || 0);
+  if (Number.isFinite(saved) && saved > 0) g.best = saved;
+} catch {
+  // No storage: best simply starts at 0.
+}
+
+// Debug / test handle: the state object itself, never replaced.
+window.sunnyPatch = { state: g, version: '1.0.0' };
+
+// Screenshot scenes (?shot=cover&seed=1): arrange the state, then render.
+const params = new URLSearchParams(window.location.search);
+const shot = params.get('shot');
+if (shot) applyShot(g, shot);
+
+attachInput(canvas, g);
 window.addEventListener('resize', fitCanvas);
+fitCanvas();
 
 let last = performance.now();
-function frame(now) {
-  const dt = Math.min(100, now - last);
+
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   g.time += dt;
-  // Particles drift and fade; floats rise and fade.
+  // Particles and floating texts age on the game clock.
   for (const p of g.particles) {
     p.age += dt;
-    p.x += ((p.vx || 0) * dt) / 1000;
-    p.y += ((p.vy || 0) * dt) / 1000;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 60 * dt;
   }
   g.particles = g.particles.filter((p) => p.age < p.life);
   for (const f of g.floats) f.age += dt;
   g.floats = g.floats.filter((f) => f.age < f.life);
-  // A message fades after a few seconds (game clock, not wall clock).
-  if (g.message && g.time - g.messageAt > 6000) {
-    // The tip box falls back to the weather note.
-    g.message = '';
+  // Best season persists when a run ends.
+  if (g.screen === 'over' && g.earned > g.best) {
+    g.best = g.earned;
+    try {
+      window.localStorage.setItem('sunnyPatchBest', String(g.best));
+    } catch {
+      // Storage unavailable: keep the best in memory only.
+    }
   }
-  render(ctx, g, g.time);
-  requestAnimationFrame(frame);
+  setMuted(!g.soundOn);
+  render(ctx, g, dt);
+  requestAnimationFrame(tick);
 }
-requestAnimationFrame(frame);
 
-// The title screen is the first thing a player sees; the game also exposes its
-// state for debugging in the console, which costs nothing in the bundle.
-window.sunnyPatch = { get state() { return g; }, seasonOf };
+requestAnimationFrame(tick);
+
+// Screen-reader status line: a one-line summary of the game, refreshed
+// once a second so it never spams announcements.
+const statusEl = document.getElementById('status');
+if (statusEl) {
+  setInterval(() => {
+    const screen = g.helpOpen ? 'help' : g.screen;
+    statusEl.textContent =
+      `Sunny Patch — ${screen}, day ${g.day} of 16, ${g.coins} coins, ` +
+      `${g.earned} of 150 earned, watering can ${g.can} of 8.`;
+  }, 1000);
+}

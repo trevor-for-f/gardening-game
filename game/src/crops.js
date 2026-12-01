@@ -1,102 +1,121 @@
-// Crop catalogue for Sunny Patch: every crop is defined here and nowhere else.
-// growDays is how many watered days a crop needs to reach harvest. A crop only
-// grows on a day it was watered; two dry days in a row wither it. Each crop has
-// one season it loves: it grows twice as fast there (one watered day counts as two).
-// regrow: after harvest the plant stays and grows again (one more harvest).
-
-export const CROPS = {
-  lettuce: {
+// Sunny Patch — crop catalogue.
+// Every crop is an original design: name, seed cost, harvest value,
+// watered days to ripen, and the season it loves (grows twice as fast).
+export const CROPS = [
+  {
     id: 'lettuce',
     name: 'Lettuce',
-    seedPrice: 1,
-    sellPrice: 3,
-    growDays: 1,
-    stages: 2,
-    loves: 'Spring',
-    color: '#7ed957',
-    leaf: '#4da34a',
-    desc: 'Quick and cheap. Ready tomorrow.',
+    seed: 1,
+    sell: 3,
+    grow: 1,
+    season: 'spring',
+    fruits: 1,
+    leaf: '#69b34c',
+    dark: '#3f7d2c',
+    fruit: '#a9e08a',
+    blurb: 'Quick and cheap',
   },
-  carrot: {
+  {
     id: 'carrot',
     name: 'Carrot',
-    seedPrice: 2,
-    sellPrice: 6,
-    growDays: 2,
-    stages: 3,
-    loves: 'Autumn',
-    color: '#ff8c42',
-    leaf: '#3f9e4d',
-    desc: 'Two days in the ground, worth the wait.',
+    seed: 2,
+    sell: 6,
+    grow: 2,
+    season: 'autumn',
+    fruits: 1,
+    leaf: '#4da34a',
+    dark: '#2f7a33',
+    fruit: '#ff8c42',
+    blurb: 'Loves cool soil',
   },
-  strawberry: {
+  {
     id: 'strawberry',
     name: 'Strawberry',
-    seedPrice: 5,
-    sellPrice: 8,
-    growDays: 2,
-    stages: 3,
-    loves: 'Spring',
-    color: '#ff4d6d',
-    leaf: '#2f8f3a',
-    regrow: true,
-    desc: 'Fruits twice: harvest, and it grows back.',
+    seed: 5,
+    sell: 8,
+    grow: 2,
+    season: 'spring',
+    fruits: 2,
+    leaf: '#3e9e4d',
+    dark: '#2a7038',
+    fruit: '#e63956',
+    blurb: 'Fruits twice!',
   },
-  sunflower: {
+  {
     id: 'sunflower',
     name: 'Sunflower',
-    seedPrice: 3,
-    sellPrice: 10,
-    growDays: 3,
-    stages: 3,
-    loves: 'Summer',
-    color: '#ffd23f',
-    leaf: '#4a9e4d',
-    desc: 'Tall, sunny, and loved by bees.',
+    seed: 3,
+    sell: 10,
+    grow: 3,
+    season: 'summer',
+    fruits: 1,
+    leaf: '#4e9e3f',
+    dark: '#2f6b2a',
+    fruit: '#ffc93c',
+    blurb: 'Tall summer gold',
   },
-  tomato: {
+  {
     id: 'tomato',
     name: 'Tomato',
-    seedPrice: 4,
-    sellPrice: 12,
-    growDays: 3,
-    stages: 4,
-    loves: 'Summer',
-    color: '#e63946',
-    leaf: '#2f7d32',
-    desc: 'Slow to ripen, heavy to sell.',
+    seed: 4,
+    sell: 12,
+    grow: 3,
+    season: 'summer',
+    fruits: 1,
+    leaf: '#3f9142',
+    dark: '#2c6b31',
+    fruit: '#e23b2e',
+    blurb: 'Summer favourite',
   },
-  pumpkin: {
+  {
     id: 'pumpkin',
     name: 'Pumpkin',
-    seedPrice: 8,
-    sellPrice: 25,
-    growDays: 4,
-    stages: 4,
-    loves: 'Autumn',
-    color: '#ff7b00',
-    leaf: '#3d8b40',
-    desc: 'Four days, one giant payday.',
+    seed: 8,
+    sell: 25,
+    grow: 4,
+    season: 'autumn',
+    fruits: 1,
+    leaf: '#4a9e3f',
+    dark: '#2e6e2a',
+    fruit: '#ff7f1a',
+    blurb: 'Slow but rich',
   },
-};
+];
 
-export const CROP_ORDER = ['lettuce', 'carrot', 'strawberry', 'sunflower', 'tomato', 'pumpkin'];
-
-// Growth stage of a planted crop: 0 = seed, up to stages-1 = ready to pick.
-export function stageOf(plot) {
-  if (!plot.crop) return -1;
-  const def = CROPS[plot.crop];
-  const ratio = Math.min(1, plot.growth / def.growDays);
-  return Math.min(def.stages - 1, Math.floor(ratio * def.stages));
+export function cropById(id) {
+  return CROPS.find((c) => c.id === id) || null;
 }
 
-export function isReady(plot) {
-  if (!plot.crop) return false;
-  return plot.growth >= CROPS[plot.crop].growDays;
+// Growth stage of a planted plot: 0 sprout, 1 growing, 2 ripe.
+export function stageOf(plot, crop) {
+  if (!crop || !plot.crop) return 0;
+  if (plot.growth >= crop.grow) return 2;
+  if (plot.growth > 0) return 1;
+  return 0;
 }
 
-// One watered day of growth, doubled when the season is the crop's favourite.
-export function growthForDay(cropId, seasonName) {
-  const def = CROPS[cropId];
-  return seasonName === def.loves ? 2 : 1;
+export function isRipe(plot, crop) {
+  return !!crop && !!plot.crop && plot.growth >= crop.grow;
+}
+
+// How much one watered day is worth for this crop in this season.
+export function growthPerDay(crop, season) {
+  return crop.season === season ? 2 : 1;
+}
+
+// Season names in order; days 1-4 Spring, 5-8 Summer, 9-12 Autumn, 13-16 Winter.
+export const SEASON_NAMES = ['Spring', 'Summer', 'Autumn', 'Winter'];
+
+export function seasonOfDay(day) {
+  return SEASON_NAMES[Math.min(3, Math.max(0, Math.floor((day - 1) / 4)))];
+}
+
+// Short label for a seed packet: name, price and how many the player holds.
+export function packetLabel(crop, held) {
+  return `${crop.name} · ${held} owned`;
+}
+
+// Coins earned per seed coin for a crop that ripens on schedule.
+export function profitPerSeed(crop) {
+  return crop.sell * crop.fruits - crop.seed;
 }

@@ -1,88 +1,112 @@
-// Layout for Sunny Patch: every rectangle the game draws and clicks, in one place
-// so render.js and input.js always agree. The canvas is 1280 x 800 logical pixels.
+// Sunny Patch — layout rectangles and hit-testing.
+// Every rect the renderer draws is defined here, so input and render
+// can never disagree about where a button or a bed is.
+import { CROPS } from './crops.js';
 
 export const W = 1280;
 export const H = 800;
+export const COLS = 4;
+export const ROWS = 3;
 
-// Top bar: title, coins, day + season, weather, goal.
-export const TOP = { x: 0, y: 0, w: 1280, h: 62 };
-export const TITLE = { x: 24, y: 14, w: 300, h: 36 };
-export const COINS = { x: 350, y: 12, w: 190, h: 38 };
-export const DAY_BOX = { x: 560, y: 12, w: 250, h: 38 };
-export const WEATHER = { x: 830, y: 12, w: 170, h: 38 };
-export const GOAL = { x: 1020, y: 12, w: 236, h: 38 };
+export const TOP_BAR = { x: 0, y: 0, w: 1280, h: 62 };
+export const CALENDAR = { x: 24, y: 72, w: 976, h: 56 };
+export const GARDEN = { x: 24, y: 132, w: 976, h: 486 };
+export const POND = { x: 1024, y: 132, w: 232, h: 150 };
+export const CAN_METER = { x: 1024, y: 292, w: 232, h: 44 };
+export const NOTES = { x: 1024, y: 346, w: 232, h: 272 };
+export const TOOLBAR = { x: 0, y: 632, w: 1280, h: 168 };
 
-// Season calendar: one cell per day, four seasons of four days.
-export const CAL = { x: 24, y: 72, w: 1232, h: 56 };
-export const CAL_LABEL = { x: 24, y: 72, w: 150, h: 46 };
-export const CAL_CELLS_X = 190;
-export const CAL_CELL_W = 62;
-export const CAL_CELL_H = 30;
-export const CAL_CELL_GAP = 3;
-
-// Garden beds: 4 columns x 3 rows, with a pond on the right for refills.
-export const GARDEN = { x: 24, y: 132, w: 980, h: 486 };
-export const BED_GAP = 14;
-export const BED_W = (GARDEN.w - BED_GAP * 3) / 4;
-export const BED_H = (GARDEN.h - BED_GAP * 2) / 3;
-
+// Bed i: 4 columns x 3 rows, 237x152 each, 6px column gaps, 15px row gaps.
 export function bedRect(i) {
-  const col = i % 4;
-  const row = Math.floor(i / 4);
-  return {
-    x: GARDEN.x + col * (BED_W + BED_GAP),
-    y: GARDEN.y + row * (BED_H + BED_GAP),
-    w: BED_W,
-    h: BED_H,
-  };
+  const col = i % COLS;
+  const row = Math.floor(i / COLS);
+  return { x: 24 + col * 243, y: 132 + row * 167, w: 237, h: 152 };
 }
 
-// The pond sits right of the beds: click it to refill the watering can.
-export const POND = { x: 1024, y: 132, w: 232, h: 190 };
-export const CAN_METER = { x: 1024, y: 336, w: 232, h: 64 };
-export const TIP_BOX = { x: 1024, y: 414, w: 232, h: 204 };
-
-// Bottom toolbar: tools on the left, seed packets in the middle, End Day on the right.
-export const BAR = { x: 0, y: 632, w: 1280, h: 168 };
-export const TOOLS = { x: 24, y: 648, w: 300, h: 136 };
-export const TOOL_SIZE = 88;
-export const TOOL_GAP = 10;
-export const SEEDS = { x: 348, y: 648, w: 640, h: 136 };
-export const SEED_W = 98;
-export const SEED_GAP = 8;
-export const END_DAY = { x: 1012, y: 648, w: 244, h: 64 };
-export const SOUND = { x: 1012, y: 722, w: 118, h: 54 };
-export const HELP = { x: 1140, y: 722, w: 116, h: 54 };
-
-// Big centred buttons on the title / day / game-over screens.
-export function centerButton(w, h) {
-  return { x: (W - w) / 2, y: 560, w, h };
+export function bedAt(x, y) {
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const r = bedRect(i);
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i;
+  }
+  return -1;
 }
+
+// Three tool buttons on the left of the toolbar.
+export const TOOLS = [
+  { id: 'can', label: 'Watering can', key: '1' },
+  { id: 'basket', label: 'Harvest basket', key: '2' },
+  { id: 'shovel', label: 'Shovel', key: '3' },
+];
+
+export function toolRect(i) {
+  return { x: 24 + i * 104, y: 648, w: 96, h: 68 };
+}
+
+export function toolAt(x, y) {
+  for (let i = 0; i < TOOLS.length; i++) {
+    const r = toolRect(i);
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i;
+  }
+  return -1;
+}
+
+// Six seed packets: centres 397..937, pitch 108, each 100 wide.
+export function packetRect(i) {
+  return { x: 347 + i * 108, y: 648, w: 100, h: 140 };
+}
+
+export function packetAt(x, y) {
+  for (let i = 0; i < CROPS.length; i++) {
+    const r = packetRect(i);
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return i;
+  }
+  return -1;
+}
+
+// The lower strip of a packet is its price line: clicking it buys a seed.
+export function packetIsBuyClick(i, y) {
+  return y >= packetRect(i).y + 97;
+}
+
+export const END_DAY = { x: 1024, y: 648, w: 232, h: 62 };
+export const SOUND_BTN = { x: 1024, y: 722, w: 112, h: 52 };
+export const HELP_BTN = { x: 1144, y: 722, w: 112, h: 52 };
+
+// Big centred button used on the title and day-summary screens.
+export const START_BTN = { x: 520, y: 568, w: 240, h: 60 };
 
 export function inside(r, x, y) {
   return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
-export function toolRect(index) {
-  return {
-    x: TOOLS.x + index * (TOOL_SIZE + TOOL_GAP),
-    y: TOOLS.y + 30,
-    w: TOOL_SIZE,
-    h: TOOL_SIZE,
-  };
+export function inPond(x, y) {
+  return inside(POND, x, y);
 }
 
-export function seedRect(index) {
-  return {
-    x: SEEDS.x + index * (SEED_W + SEED_GAP),
-    y: SEEDS.y + 30,
-    w: SEED_W,
-    h: TOOL_SIZE,
-  };
+// One-line hint shown at the bottom of the toolbar for the active tool.
+export function toolHint(g) {
+  if (g.tool === 'can') return 'Watering can: click a planted bed to water it (1 splash). Refill free at the pond.';
+  if (g.tool === 'basket') return 'Harvest basket: click a ripe crop to collect its coins.';
+  if (g.tool === 'shovel') return 'Shovel: click a bed to clear it — withered crops and snails included.';
+  const crop = CROPS.find((c) => c.id === g.selectedSeed);
+  if (crop) {
+    return `${crop.name} seeds: click an empty bed to plant (you own ${g.seeds[crop.id]}). Click the price line to buy more.`;
+  }
+  return 'Pick a seed packet, then click an empty bed to plant.';
 }
 
-export const TOOL_DEFS = [
-  { id: 'can', key: '1', name: 'Watering can', hint: 'Click a bed to water it. Refill at the pond.' },
-  { id: 'basket', key: '2', name: 'Harvest basket', hint: 'Click a ripe crop to pick it and sell it.' },
-  { id: 'shovel', key: '3', name: 'Shovel', hint: 'Click a withered bed to clear it.' },
-];
+export function hitStartButton(x, y) {
+  return inside(START_BTN, x, y);
+}
+
+export function hitEndDay(x, y) {
+  return inside(END_DAY, x, y);
+}
+
+export function hitSound(x, y) {
+  return inside(SOUND_BTN, x, y);
+}
+
+export function hitHelp(x, y) {
+  return inside(HELP_BTN, x, y);
+}

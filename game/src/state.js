@@ -1,225 +1,278 @@
-// Game state for Sunny Patch: one plain object, created fresh by createGame().
-// Nothing here touches the DOM or the canvas; render.js draws it, input.js acts on it.
+// Sunny Patch — game state and rules. All economy numbers live here.
+import { CROPS, cropById, growthPerDay, isRipe } from './crops.js';
 
-import { CROPS, CROP_ORDER, growthForDay, isReady } from './crops.js';
-
-export const COLS = 4;
-export const ROWS = 3;
-export const DAYS_PER_SEASON = 4;
-export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
-export const TOTAL_DAYS = DAYS_PER_SEASON * SEASONS.length; // 16 days, then the season ends
-export const GOAL_COINS = 150; // earn this much by the end of day 16 to win
-export const CAN_CAPACITY = 8; // watering-can splashes before a refill at the pond
+export const TOTAL_DAYS = 16;
+export const GOAL_COINS = 150;
+export const CAN_MAX = 8;
+export const PLOT_COUNT = 12;
 export const START_COINS = 20;
+export const SNAIL_NIGHT_CHANCE = 0.3;
+export const RAIN_CHANCE = 0.25;
+export const CLOUDY_CHANCE = 0.2;
 
-export function seasonOf(day) {
-  return SEASONS[Math.min(SEASONS.length - 1, Math.floor((day - 1) / DAYS_PER_SEASON))];
-}
+export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 
-export function dayInSeason(day) {
-  return ((day - 1) % DAYS_PER_SEASON) + 1;
+export function seasonOfDay(day) {
+  return SEASONS[Math.min(3, Math.max(0, Math.floor((day - 1) / 4)))];
 }
 
 export function emptyPlot() {
-  return { crop: null, growth: 0, watered: false, dryDays: 0, withered: false, regrown: false, pest: false, pestDays: 0 };
+  return {
+    crop: null,
+    growth: 0,
+    watered: false,
+    dry: 0,
+    snail: false,
+    snailDays: 0,
+    harvestsLeft: 0,
+  };
 }
 
-export function createGame(seed = 1) {
-  let s = seed;
-  const rand = () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-  const plots = [];
-  for (let i = 0; i < COLS * ROWS; i++) plots.push(emptyPlot());
+// A fresh game. Input handlers close over this object, so start() below
+// resets it IN PLACE instead of replacing it.
+export function createGame() {
+  const seeds = {};
+  for (const c of CROPS) seeds[c.id] = 0;
+  seeds.lettuce = 2;
+  seeds.carrot = 2;
   return {
-    rand,
-    screen: 'title', // title | play | day | over
+    screen: 'title', // title | play | day | over | help is an overlay flag
+    helpOpen: false,
     day: 1,
     coins: START_COINS,
-    earned: 0, // coins earned from harvests (the score that matters)
-    harvested: 0,
-    planted: 0,
-    waterUsed: 0,
-    seeds: { lettuce: 2, carrot: 2, strawberry: 0, sunflower: 0, tomato: 0, pumpkin: 0 },
-    plots,
-    can: CAN_CAPACITY,
-    tool: 'can', // can | basket | shovel | seed:<cropId>
+    earned: 0,
+    can: CAN_MAX,
+    tool: 'can', // can | basket | shovel | seed
     selectedSeed: 'lettuce',
-    weather: 'sunny', // sunny | rain | cloudy
-    weatherNote: 'A bright morning over Sunny Patch.',
-    message: '',
+    seeds,
+    plots: Array.from({ length: PLOT_COUNT }, () => emptyPlot()),
+    weather: 'sunny', // sunny | cloudy | rain
+    message: 'Welcome to Sunny Patch! Plant seeds, water them, harvest by Day 16.',
     messageAt: 0,
-    daySummary: null, // { grown, harvested, withered, weather } shown on the day screen
-    won: false,
-    best: 0,
-    muted: false,
-    particles: [],
-    floats: [], // floating "+6" texts
-    hoverPlot: -1,
-    hoverUi: null,
-    mouse: { x: -100, y: -100, down: false },
     time: 0,
-    snail: null,
+    mouse: { x: 640, y: 400 },
+    particles: [],
+    floats: [],
+    summary: null,
+    won: false,
+    soundOn: true,
+    best: 0,
+    stats: { planted: 0, harvested: 0, watered: 0, snailsShooed: 0 },
   };
 }
 
-// ---- economy ---------------------------------------------------------------
+// Reset to a fresh game without replacing the object itself.
+export function startGame(g) {
+  const keep = { best: g.best, soundOn: g.soundOn };
+  const fresh = createGame();
+  for (const key of Object.keys(g)) delete g[key];
+  Object.assign(g, fresh, keep);
+  g.screen = 'play';
+  setMessage(g, 'Day 1 — Spring. Plant something!');
+}
 
-export function buySeed(g, cropId) {
-  const def = CROPS[cropId];
-  if (g.coins < def.seedPrice) {
-    g.message = `Not enough coins for ${def.name} seeds (${def.seedPrice}).`;
-    g.messageAt = g.time;
+export function setMessage(g, text) {
+  g.message = text;
+  g.messageAt = g.time;
+}
+
+export function rollWeather() {
+  const r = Math.random();
+  if (r < RAIN_CHANCE) return 'rain';
+  if (r < RAIN_CHANCE + CLOUDY_CHANCE) return 'cloudy';
+  return 'sunny';
+}
+
+// ---- player actions (each returns true when it did something) ----
+
+export function buySeed(g, id) {
+  const crop = cropById(id);
+  if (!crop) return false;
+  if (g.coins < crop.seed) {
+    setMessage(g, `Not enough coins for ${crop.name} seeds (${crop.seed} coins).`);
     return false;
   }
-  g.coins -= def.seedPrice;
-  g.seeds[cropId] = (g.seeds[cropId] || 0) + 1;
+  g.coins -= crop.seed;
+  g.seeds[id] += 1;
+  setMessage(g, `Bought a ${crop.name} seed for ${crop.seed} coins.`);
   return true;
 }
 
-export function plantSeed(g, i) {
-  const plot = g.plots[i];
-  const cropId = g.selectedSeed;
-  if (plot.crop || plot.withered) return false;
-  if ((g.seeds[cropId] || 0) <= 0) {
-    g.message = `No ${CROPS[cropId].name} seeds left — buy more below.`;
-    g.messageAt = g.time;
+export function plantSeed(g, idx) {
+  const plot = g.plots[idx];
+  if (!plot || plot.crop) return false;
+  const id = g.selectedSeed;
+  const crop = cropById(id);
+  if (!crop || g.seeds[id] <= 0) {
+    setMessage(g, `No ${crop ? crop.name : ''} seeds left — buy more below.`);
     return false;
   }
-  g.seeds[cropId] -= 1;
-  plot.crop = cropId;
+  g.seeds[id] -= 1;
+  plot.crop = id;
   plot.growth = 0;
   plot.watered = false;
-  plot.dryDays = 0;
-  plot.regrown = false;
-  g.planted += 1;
+  plot.dry = 0;
+  plot.snail = false;
+  plot.snailDays = 0;
+  plot.harvestsLeft = crop.fruits;
+  g.stats.planted += 1;
+  burst(g, idx, '#8fd06a', 8);
+  setMessage(g, `Planted ${crop.name}. Water it today so it grows!`);
   return true;
 }
 
-export function waterPlot(g, i) {
-  const plot = g.plots[i];
-  if (!plot.crop || plot.withered) return false;
-  if (g.can <= 0) {
-    g.message = 'The can is empty — click the pond to refill it.';
-    g.messageAt = g.time;
+export function waterPlot(g, idx) {
+  const plot = g.plots[idx];
+  if (!plot || !plot.crop) return false;
+  if (plot.watered) {
+    setMessage(g, 'Already watered today.');
     return false;
   }
-  if (plot.watered) return false; // already watered today
+  if (g.can <= 0) {
+    setMessage(g, 'The can is empty — refill it at the pond!');
+    return false;
+  }
   g.can -= 1;
-  g.waterUsed += 1;
   plot.watered = true;
-  plot.dryDays = 0;
+  plot.dry = 0;
+  g.stats.watered += 1;
+  burst(g, idx, '#5db9e8', 10);
   return true;
 }
 
-export function harvestPlot(g, i) {
-  const plot = g.plots[i];
-  if (!plot.crop || !isReady(plot)) return 0;
-  const def = CROPS[plot.crop];
-  const price = def.sellPrice;
-  g.coins += price;
-  g.earned += price;
-  g.harvested += 1;
-  if (def.regrow && !plot.regrown) {
-    // Strawberries fruit twice: the plant stays and grows again.
-    plot.growth = 0;
-    plot.regrown = true;
+export function harvestPlot(g, idx) {
+  const plot = g.plots[idx];
+  if (!plot || !plot.crop) return false;
+  const crop = cropById(plot.crop);
+  if (!isRipe(plot, crop)) {
+    setMessage(g, `${crop.name} is not ripe yet — keep watering it.`);
+    return false;
+  }
+  g.coins += crop.sell;
+  g.earned += crop.sell;
+  g.stats.harvested += 1;
+  plot.harvestsLeft -= 1;
+  floatText(g, idx, `+${crop.sell} coins`);
+  burst(g, idx, '#ffd94d', 12);
+  if (plot.harvestsLeft > 0) {
+    // Strawberry fruits twice: it grows back and needs one more watered day.
+    plot.growth = Math.max(0, crop.grow - 1);
     plot.watered = false;
+    setMessage(g, `${crop.name} will fruit again — water it once more!`);
   } else {
-    g.plots[i] = emptyPlot();
+    Object.assign(plot, emptyPlot());
+    setMessage(g, `Harvested ${crop.name} for ${crop.sell} coins!`);
   }
-  return price;
-}
-
-export function clearPlot(g, i) {
-  const plot = g.plots[i];
-  if (!plot.withered && !plot.pest) return false;
-  g.plots[i] = emptyPlot();
   return true;
 }
 
-// ---- the day cycle ---------------------------------------------------------
-
-const WEATHERS = [
-  { id: 'sunny', weight: 0.55, note: 'A bright morning over Sunny Patch.' },
-  { id: 'cloudy', weight: 0.2, note: 'Soft clouds drift by. The soil holds its water.' },
-  { id: 'rain', weight: 0.25, note: 'Rain overnight! Every bed is watered for free.' },
-];
-
-function rollWeather(g) {
-  const r = g.rand();
-  let acc = 0;
-  for (const w of WEATHERS) {
-    acc += w.weight;
-    if (r <= acc) return w;
-  }
-  return WEATHERS[0];
+export function clearPlot(g, idx) {
+  const plot = g.plots[idx];
+  if (!plot || !plot.crop) return false;
+  const crop = cropById(plot.crop);
+  Object.assign(plot, emptyPlot());
+  setMessage(g, `Cleared the ${crop ? crop.name : 'bed'}.`);
+  return true;
 }
+
+export function shooSnail(g, idx) {
+  const plot = g.plots[idx];
+  if (!plot || !plot.snail) return false;
+  plot.snail = false;
+  plot.snailDays = 0;
+  g.stats.snailsShooed += 1;
+  burst(g, idx, '#c9a2ff', 8);
+  setMessage(g, 'Shooed the snail away!');
+  return true;
+}
+
+export function refillCan(g) {
+  if (g.can >= CAN_MAX) {
+    setMessage(g, 'The watering can is already full.');
+    return false;
+  }
+  g.can = CAN_MAX;
+  setMessage(g, 'Refilled the watering can at the pond.');
+  return true;
+}
+
+// ---- particles and floating texts (visual feedback) ----
+
+export function burst(g, idx, color, n) {
+  const cx = 24 + (idx % 4) * 243 + 118;
+  const cy = 132 + Math.floor(idx / 4) * 167 + 76;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 20 + Math.random() * 55;
+    g.particles.push({
+      x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 25,
+      life: 0.7 + Math.random() * 0.4, age: 0, color, size: 2.5 + Math.random() * 3.5,
+    });
+  }
+}
+
+export function floatText(g, idx, text) {
+  const cx = 24 + (idx % 4) * 243 + 118;
+  const cy = 132 + Math.floor(idx / 4) * 167 + 40;
+  g.floats.push({ x: cx, y: cy, text, age: 0, life: 1.4 });
+}
+
+// ---- end of day ----
 
 export function endDay(g) {
-  const season = seasonOf(g.day);
-  const weather = rollWeather(g);
-  g.weather = weather.id;
-  g.weatherNote = weather.note;
-  let grown = 0;
+  const season = seasonOfDay(g.day);
+  const raining = g.weather === 'rain';
+  let grew = 0;
   let withered = 0;
+  let eaten = 0;
+  let earnedToday = 0;
+  const coinsBefore = g.coins;
 
   for (const plot of g.plots) {
     if (!plot.crop) continue;
-    if (plot.withered) continue;
-    // A pest left alone for two days eats the crop.
-    if (plot.pest) {
-      plot.pestDays += 1;
-      if (plot.pestDays >= 2) {
-        plot.crop = null;
-        plot.withered = true;
-        plot.pest = false;
+    const crop = cropById(plot.crop);
+    if (plot.snail) {
+      plot.snailDays += 1;
+      if (plot.snailDays >= 2) {
+        Object.assign(plot, emptyPlot());
+        eaten += 1;
+        continue;
+      }
+    }
+    if (plot.watered || raining) {
+      plot.growth += growthPerDay(crop, season);
+      plot.dry = 0;
+      grew += 1;
+    } else {
+      plot.dry += 1;
+      if (plot.dry >= 2) {
+        Object.assign(plot, emptyPlot());
         withered += 1;
         continue;
       }
     }
-    const watered = plot.watered || weather.id === 'rain';
-    if (watered) {
-      plot.growth += growthForDay(plot.crop, season);
-      grown += 1;
-      plot.dryDays = 0;
-    } else {
-      plot.dryDays += 1;
-      if (plot.dryDays >= 2) {
-        plot.withered = true;
-        withered += 1;
-      }
-    }
     plot.watered = false;
   }
+  earnedToday = g.coins - coinsBefore;
 
-  // A snail may wander in overnight and settle on a random living crop.
-  g.snail = null;
-  if (g.rand() < 0.3) {
-    const living = g.plots.map((p, i) => (p.crop && !p.withered ? i : -1)).filter((i) => i >= 0);
-    if (living.length > 0) {
-      const pick = living[Math.floor(g.rand() * living.length)];
-      g.plots[pick].pest = true;
-      g.plots[pick].pestDays = 0;
-    }
+  // A snail may crawl onto a random planted bed overnight.
+  const planted = g.plots.map((p, i) => (p.crop && !p.snail ? i : -1)).filter((i) => i >= 0);
+  if (planted.length > 0 && Math.random() < SNAIL_NIGHT_CHANCE) {
+    const pick = planted[Math.floor(Math.random() * planted.length)];
+    g.plots[pick].snail = true;
+    g.plots[pick].snailDays = 0;
   }
 
-  g.daySummary = { grown, withered, weather: weather.id, note: weather.note };
   g.day += 1;
-  g.can = CAN_CAPACITY; // the can is refilled every morning
+  g.can = CAN_MAX;
   if (g.day > TOTAL_DAYS) {
     g.won = g.earned >= GOAL_COINS;
     g.screen = 'over';
-  } else {
-    g.screen = 'day';
+    if (g.won && g.earned > g.best) g.best = g.earned;
+    return { grew, withered, eaten, earned: earnedToday, finished: true };
   }
-}
-
-export function readyCount(g) {
-  return g.plots.filter((p) => p.crop && isReady(p)).length;
-}
-
-export function seedsTotal(g) {
-  return CROP_ORDER.reduce((n, id) => n + (g.seeds[id] || 0), 0);
+  g.weather = rollWeather();
+  g.summary = { grew, withered, eaten, earned: earnedToday, weather: g.weather };
+  g.screen = 'day';
+  return { grew, withered, eaten, earned: earnedToday, finished: false };
 }
