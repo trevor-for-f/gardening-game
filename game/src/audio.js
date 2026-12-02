@@ -1,100 +1,116 @@
-// Sunny Patch — tiny WebAudio synth. No audio files: every sound is
-// a few oscillators shaped by hand. All calls are safe before any
-// user gesture (the context is created lazily) and when muted.
+// Sunny Patch — synthesized sound effects, WebAudio only, no audio files.
+// The context is created lazily on the first user gesture; every call is
+// guarded so a headless screenshot run (no gesture, no audio) never throws.
+
 let ctx = null;
 let muted = false;
 
+/** Create (or reuse) the AudioContext; null when audio is unavailable. */
+function ac() {
+  if (muted) return null;
+  try {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+    }
+    if (ctx.state === 'suspended') void ctx.resume();
+    return ctx;
+  } catch {
+    return null;
+  }
+}
+
+/** Set the mute flag (also used by the M key and the sound button). */
 export function setMuted(m) {
   muted = !!m;
 }
 
-function ac() {
-  if (ctx) return ctx;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    ctx = new AC();
-  } catch {
-    ctx = null;
-  }
-  return ctx;
+export function isMuted() {
+  return muted;
 }
 
-function tone(freq, dur, type, vol, when = 0, slideTo = 0) {
-  if (muted) return;
+/** One short oscillator blip. */
+function blip(freq, dur, type = 'sine', vol = 0.12, when = 0, slideTo = null) {
   const c = ac();
   if (!c) return;
   try {
-    const t0 = c.currentTime + when;
-    const osc = c.createOscillator();
-    const gain = c.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, t0);
-    if (slideTo > 0) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
-    gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(gain);
-    gain.connect(c.destination);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.05);
+    const t = c.currentTime + when;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo !== null) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(c.destination);
+    o.start(t);
+    o.stop(t + dur + 0.02);
   } catch {
-    // Audio is decoration; never let it break the game.
+    /* audio is decoration, never a crash */
   }
 }
 
-export function resumeAudio() {
+/** A soft filtered-noise splash for watering. */
+function splash() {
   const c = ac();
-  if (c && c.state === 'suspended') c.resume().catch(() => {});
+  if (!c) return;
+  try {
+    const t = c.currentTime;
+    const len = Math.floor(c.sampleRate * 0.25);
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const f = c.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 1200;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+    src.connect(f);
+    f.connect(g);
+    g.connect(c.destination);
+    src.start(t);
+  } catch {
+    /* ignore */
+  }
 }
 
-export function playPlant() {
-  tone(520, 0.09, 'sine', 0.16);
-  tone(780, 0.12, 'sine', 0.12, 0.06);
-}
-
-export function playWater() {
-  // A soft falling splash: filtered noise would need a buffer, so a
-  // quick downward chirp stands in.
-  tone(900, 0.22, 'sine', 0.1, 0, 240);
-  tone(620, 0.18, 'triangle', 0.07, 0.05, 200);
-}
-
-export function playCoin() {
-  tone(1320, 0.09, 'square', 0.07);
-  tone(1760, 0.16, 'square', 0.07, 0.07);
-}
-
-export function playHarvest() {
-  tone(660, 0.1, 'triangle', 0.14);
-  tone(880, 0.1, 'triangle', 0.14, 0.09);
-  tone(1100, 0.18, 'triangle', 0.14, 0.18);
-}
-
-export function playClick() {
-  tone(440, 0.05, 'square', 0.06);
-}
-
-export function playError() {
-  tone(220, 0.14, 'sawtooth', 0.08, 0, 160);
-}
-
-export function playDay() {
-  tone(523, 0.12, 'triangle', 0.12);
-  tone(659, 0.12, 'triangle', 0.12, 0.1);
-  tone(784, 0.2, 'triangle', 0.12, 0.2);
-}
-
-export function playWin() {
-  const notes = [523, 659, 784, 1047, 1319];
-  notes.forEach((f, i) => tone(f, 0.22, 'triangle', 0.14, i * 0.13));
-}
-
-export function playLose() {
-  const notes = [392, 349, 311, 262];
-  notes.forEach((f, i) => tone(f, 0.26, 'sine', 0.12, i * 0.16));
-}
-
-export function playSnail() {
-  tone(300, 0.16, 'sawtooth', 0.06, 0, 520);
-}
+export const sfx = {
+  plant() {
+    blip(320, 0.12, 'triangle', 0.1, 0, 520);
+  },
+  water() {
+    splash();
+    blip(700, 0.15, 'sine', 0.06, 0.02, 420);
+  },
+  coin() {
+    blip(880, 0.1, 'square', 0.06);
+    blip(1320, 0.16, 'square', 0.06, 0.08);
+  },
+  harvest() {
+    blip(523, 0.1, 'triangle', 0.1);
+    blip(659, 0.1, 'triangle', 0.1, 0.08);
+    blip(784, 0.18, 'triangle', 0.1, 0.16);
+  },
+  snail() {
+    blip(220, 0.2, 'sawtooth', 0.05, 0, 140);
+  },
+  sunrise() {
+    blip(392, 0.14, 'triangle', 0.09);
+    blip(523, 0.14, 'triangle', 0.09, 0.12);
+    blip(659, 0.22, 'triangle', 0.09, 0.24);
+  },
+  click() {
+    blip(600, 0.05, 'square', 0.04);
+  },
+  win() {
+    [523, 659, 784, 1047].forEach((f, i) => blip(f, 0.3, 'triangle', 0.11, i * 0.16));
+  },
+  lose() {
+    [392, 330, 262].forEach((f, i) => blip(f, 0.35, 'triangle', 0.09, i * 0.2));
+  },
+};

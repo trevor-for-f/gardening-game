@@ -1,202 +1,192 @@
-// Sunny Patch — pointer and keyboard input. Mouse coordinates arrive
-// already scaled to the logical 1280x800 canvas by main.js.
-import { CROPS, cropById } from './crops.js';
+// Sunny Patch — pointer and keyboard input.
+// Pointer coordinates are scaled from the canvas bounding rect into the
+// 1280x800 logical space, so a letterboxed canvas still hits correctly.
+
+import { CROPS, SEED_ORDER } from './crops.js';
 import {
-  startGame, endDay, buySeed, plantSeed, waterPlot, harvestPlot,
-  clearPlot, shooSnail, refillCan, setMessage,
+  plantSeed, waterPlot, harvestPlot, clearPlot, refillCan, chaseSnail,
+  buySeed, endDay, resetGame, setMessage, addFloat, burst,
 } from './state.js';
 import {
-  bedAt, toolAt, packetAt, packetIsBuyClick, inPond,
-  hitStartButton, hitEndDay, hitSound, hitHelp, TOOLS,
+  W, H, bedRect, bedAt, toolAt, seedAt, hit,
+  POND, END_DAY_BTN, SOUND_BTN, HELP_BTN,
+  START_BTN, CONTINUE_BTN, AGAIN_BTN, HELP_CLOSE_BTN,
 } from './ui.js';
-import {
-  playPlant, playWater, playCoin, playHarvest, playClick, playError,
-  playDay, playWin, playLose, playSnail, resumeAudio,
-} from './audio.js';
+import { sfx, setMuted } from './audio.js';
 
-export function toLogical(canvas, clientX, clientY) {
+const TOOLS = ['can', 'basket', 'shovel'];
+
+/** Scale a pointer event into logical canvas coordinates. */
+export function pointerPos(canvas, ev) {
   const r = canvas.getBoundingClientRect();
   return {
-    x: ((clientX - r.left) / r.width) * 1280,
-    y: ((clientY - r.top) / r.height) * 800,
+    x: ((ev.clientX - r.left) / r.width) * W,
+    y: ((ev.clientY - r.top) / r.height) * H,
   };
 }
 
-function clickBed(g, idx) {
-  const plot = g.plots[idx];
-  if (plot.snail) {
-    if (shooSnail(g, idx)) playSnail();
+function bedCenter(i) {
+  const r = bedRect(i);
+  return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+}
+
+/** Handle one click/tap on the play screen. */
+function clickPlay(g, x, y) {
+  // The pond refills the can.
+  if (hit(POND, x, y)) {
+    if (refillCan(g)) sfx.water();
     return;
   }
-  if (g.tool === 'seed') {
-    if (plantSeed(g, idx)) playPlant();
-    else playError();
-  } else if (g.tool === 'can') {
-    if (waterPlot(g, idx)) playWater();
-    else playError();
-  } else if (g.tool === 'basket') {
-    if (harvestPlot(g, idx)) playCoin();
-    else playError();
-  } else if (g.tool === 'shovel') {
-    if (clearPlot(g, idx)) playClick();
-    else playError();
+  // Tool buttons.
+  const tool = toolAt(x, y);
+  if (tool >= 0) {
+    g.tool = TOOLS[tool];
+    sfx.click();
+    return;
+  }
+  // Seed packets: the packet selects, the price row buys.
+  const seed = seedAt(x, y);
+  if (seed >= 0) {
+    const key = SEED_ORDER[seed];
+    const r = { x: 268 + seed * 108, y: 648, w: 96, h: 96 };
+    if (y > r.y + 62) {
+      if (buySeed(g, key)) sfx.coin();
+    } else {
+      g.selectedSeed = key;
+      setMessage(g, `${CROPS[key].name}：${CROPS[key].price} 金币一包，卖 ${CROPS[key].sell} 金币，${CROPS[key].grow} 天长大，喜欢${{ spring: '春天', summer: '夏天', autumn: '秋天', winter: '冬天' }[CROPS[key].season]}。`);
+      sfx.click();
+    }
+    return;
+  }
+  // End day, sound, help.
+  if (hit(END_DAY_BTN, x, y)) {
+    sfx.sunrise();
+    endDay(g);
+    return;
+  }
+  if (hit(SOUND_BTN, x, y)) {
+    g.muted = !g.muted;
+    setMuted(g.muted);
+    return;
+  }
+  if (hit(HELP_BTN, x, y)) {
+    g.help = true;
+    sfx.click();
+    return;
+  }
+  // Beds.
+  const bed = bedAt(x, y);
+  if (bed >= 0) {
+    const plot = g.plots[bed];
+    const c = bedCenter(bed);
+    // A snail is chased off first, whatever the tool.
+    if (plot.snail > 0) {
+      if (chaseSnail(g, bed)) {
+        sfx.snail();
+        burst(g, c.x, c.y, 'leaf', 8);
+      }
+      return;
+    }
+    if (!plot.crop && g.selectedSeed) {
+      if (plantSeed(g, bed)) {
+        sfx.plant();
+        burst(g, c.x, c.y + 20, 'leaf', 8);
+      }
+      return;
+    }
+    if (g.tool === 'can') {
+      if (waterPlot(g, bed)) {
+        sfx.water();
+        burst(g, c.x, c.y, 'drop', 12);
+      }
+      return;
+    }
+    if (g.tool === 'basket') {
+      const earned = harvestPlot(g, bed);
+      if (earned > 0) {
+        sfx.coin();
+        sfx.harvest();
+        addFloat(g, c.x, c.y - 20, `+${earned} coins`);
+        burst(g, c.x, c.y, 'spark', 12);
+      } else if (plot.crop) {
+        setMessage(g, plot.withered ? '它已经枯死了，用铲子清理掉。' : '还没成熟，再等一等。');
+      }
+      return;
+    }
+    if (g.tool === 'shovel') {
+      if (clearPlot(g, bed)) sfx.click();
+    }
   }
 }
 
-function clickPacket(g, idx) {
-  const crop = CROPS[idx];
-  // The click position decides: price line buys, the rest selects.
-  if (packetIsBuyClick(idx, g.mouse.y)) {
-    if (buySeed(g, crop.id)) playCoin();
-    else playError();
-    return;
-  }
-  g.tool = 'seed';
-  g.selectedSeed = crop.id;
-  setMessage(g, `${crop.name}: seed ${crop.seed}, sells ${crop.sell}, ${crop.grow} day${crop.grow > 1 ? 's' : ''} — loves ${crop.season}.`);
-  playClick();
-}
-
+/** Handle one click anywhere, by screen. */
 export function handleClick(g, x, y) {
-  resumeAudio();
-  g.mouse.x = x;
-  g.mouse.y = y;
-  if (g.helpOpen) {
-    g.helpOpen = false;
+  if (g.help) {
+    if (hit(HELP_CLOSE_BTN, x, y)) g.help = false;
     return;
   }
   if (g.screen === 'title') {
-    if (hitStartButton(x, y)) {
-      startGame(g);
-      playClick();
-    }
-    return;
-  }
-  if (g.screen === 'day') {
-    if (hitStartButton(x, y)) {
+    if (hit(START_BTN, x, y)) {
       g.screen = 'play';
-      playDay();
+      sfx.sunrise();
     }
     return;
   }
-  if (g.screen === 'over') {
-    if (hitStartButton(x, y)) {
-      const won = g.won;
-      startGame(g);
-      if (won) playWin();
-      else playClick();
+  if (g.screen === 'summary') {
+    if (hit(CONTINUE_BTN, x, y)) {
+      g.screen = 'play';
+      sfx.click();
     }
     return;
   }
-  // Play screen.
-  if (hitEndDay(x, y)) {
-    const res = endDay(g);
-    if (res.finished) {
-      if (g.won) playWin();
-      else playLose();
-    } else {
-      playDay();
-      setMessage(g, `Day ${g.day} — ${g.weather === 'rain' ? 'rain waters everything!' : 'a fresh morning.'}`);
+  if (g.screen === 'end') {
+    if (hit(AGAIN_BTN, x, y)) {
+      resetGame(g);
+      g.screen = 'play';
+      sfx.sunrise();
     }
     return;
   }
-  if (hitSound(x, y)) {
-    g.soundOn = !g.soundOn;
-    playClick();
-    return;
-  }
-  if (hitHelp(x, y)) {
-    g.helpOpen = true;
-    playClick();
-    return;
-  }
-  if (inPond(x, y)) {
-    if (refillCan(g)) playWater();
-    else playClick();
-    return;
-  }
-  const toolIdx = toolAt(x, y);
-  if (toolIdx >= 0) {
-    g.tool = TOOLS[toolIdx].id;
-    playClick();
-    return;
-  }
-  const packetIdx = packetAt(x, y);
-  if (packetIdx >= 0) {
-    clickPacket(g, packetIdx);
-    return;
-  }
-  const bedIdx = bedAt(x, y);
-  if (bedIdx >= 0) {
-    clickBed(g, bedIdx);
-  }
+  clickPlay(g, x, y);
 }
 
-// ---- keyboard ----
-
+/** Handle one key press. */
 export function handleKey(g, key) {
-  resumeAudio();
-  const k = key.toLowerCase();
-  if (k === 'escape') {
-    g.helpOpen = !g.helpOpen;
+  if (key === 'Escape') {
+    g.help = false;
     return;
   }
-  if (k === 'm') {
-    g.soundOn = !g.soundOn;
+  if (g.help) return;
+  if (key === 'm' || key === 'M') {
+    g.muted = !g.muted;
+    setMuted(g.muted);
     return;
   }
-  if (k === 'enter' && (g.screen === 'title' || g.screen === 'over')) {
-    startGame(g);
-    playClick();
-    return;
-  }
-  if (k === 'enter' && g.screen === 'day') {
+  if (g.screen === 'title' && (key === 'Enter' || key === ' ')) {
     g.screen = 'play';
-    playDay();
+    sfx.sunrise();
     return;
   }
-  if (g.screen !== 'play' || g.helpOpen) return;
-  if (k === 'n') {
-    const res = endDay(g);
-    if (res.finished) {
-      if (g.won) playWin();
-      else playLose();
-    } else {
-      playDay();
-    }
+  if (g.screen === 'summary' && (key === 'Enter' || key === ' ')) {
+    g.screen = 'play';
     return;
   }
-  if (k === '1' || k === '2' || k === '3') {
-    g.tool = TOOLS[Number(k) - 1].id;
-    playClick();
+  if (g.screen === 'end' && (key === 'Enter' || key === ' ')) {
+    resetGame(g);
+    g.screen = 'play';
     return;
   }
-  const num = Number(k);
-  if (num >= 4 && num <= 9) {
-    const crop = CROPS[num - 4];
-    if (crop) {
-      g.tool = 'seed';
-      g.selectedSeed = crop.id;
-      playClick();
+  if (g.screen !== 'play') return;
+  if (key >= '1' && key <= '3') {
+    g.tool = TOOLS[Number(key) - 1];
+    sfx.click();
+    return;
+  }
+  if (key >= '4' && key <= '9') {
+    const idx = Number(key) - 4;
+    if (idx < SEED_ORDER.length) {
+      g.selectedSeed = SEED_ORDER[idx];
+      sfx.click();
     }
   }
-}
-
-// Wire the canvas and window to the game. Returns nothing; handlers
-// close over the state object, which startGame() resets in place.
-export function attachInput(canvas, g) {
-  canvas.addEventListener('pointerdown', (ev) => {
-    const p = toLogical(canvas, ev.clientX, ev.clientY);
-    handleClick(g, p.x, p.y);
-  });
-  canvas.addEventListener('pointermove', (ev) => {
-    const p = toLogical(canvas, ev.clientX, ev.clientY);
-    g.mouse.x = p.x;
-    g.mouse.y = p.y;
-  });
-  window.addEventListener('keydown', (ev) => {
-    if (ev.repeat) return;
-    handleKey(g, ev.key);
-  });
-  canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 }

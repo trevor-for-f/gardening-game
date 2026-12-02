@@ -1,121 +1,119 @@
-// Sunny Patch — crop catalogue.
-// Every crop is an original design: name, seed cost, harvest value,
-// watered days to ripen, and the season it loves (grows twice as fast).
-export const CROPS = [
-  {
-    id: 'lettuce',
-    name: 'Lettuce',
-    seed: 1,
+// Sunny Patch — the crop catalogue and growth-stage helpers.
+// Every crop is an original design: price, sale value, days to grow and
+// the season it loves (it grows twice as fast on a watered day in season).
+
+export const CROPS = {
+  lettuce: {
+    key: 'lettuce',
+    name: '生菜',
+    price: 1,
     sell: 3,
     grow: 1,
     season: 'spring',
-    fruits: 1,
-    leaf: '#69b34c',
-    dark: '#3f7d2c',
-    fruit: '#a9e08a',
-    blurb: 'Quick and cheap',
+    multi: 1,
+    sprout: '#7ec850',
+    leaf: '#4da33a',
+    fruit: '#8fd45e',
   },
-  {
-    id: 'carrot',
-    name: 'Carrot',
-    seed: 2,
+  carrot: {
+    key: 'carrot',
+    name: '胡萝卜',
+    price: 2,
     sell: 6,
     grow: 2,
     season: 'autumn',
-    fruits: 1,
-    leaf: '#4da34a',
-    dark: '#2f7a33',
-    fruit: '#ff8c42',
-    blurb: 'Loves cool soil',
+    multi: 1,
+    sprout: '#5da24a',
+    leaf: '#3f8a37',
+    fruit: '#e8821e',
   },
-  {
-    id: 'strawberry',
-    name: 'Strawberry',
-    seed: 5,
+  strawberry: {
+    key: 'strawberry',
+    name: '草莓',
+    price: 5,
     sell: 8,
     grow: 2,
     season: 'spring',
-    fruits: 2,
-    leaf: '#3e9e4d',
-    dark: '#2a7038',
-    fruit: '#e63956',
-    blurb: 'Fruits twice!',
+    multi: 2,
+    sprout: '#6db34e',
+    leaf: '#2f7d32',
+    fruit: '#e23b4e',
   },
-  {
-    id: 'sunflower',
-    name: 'Sunflower',
-    seed: 3,
+  sunflower: {
+    key: 'sunflower',
+    name: '向日葵',
+    price: 3,
     sell: 10,
     grow: 3,
     season: 'summer',
-    fruits: 1,
-    leaf: '#4e9e3f',
-    dark: '#2f6b2a',
-    fruit: '#ffc93c',
-    blurb: 'Tall summer gold',
+    multi: 1,
+    sprout: '#6aa84f',
+    leaf: '#3e7d32',
+    fruit: '#f2c230',
   },
-  {
-    id: 'tomato',
-    name: 'Tomato',
-    seed: 4,
+  tomato: {
+    key: 'tomato',
+    name: '番茄',
+    price: 4,
     sell: 12,
     grow: 3,
     season: 'summer',
-    fruits: 1,
-    leaf: '#3f9142',
-    dark: '#2c6b31',
-    fruit: '#e23b2e',
-    blurb: 'Summer favourite',
+    multi: 1,
+    sprout: '#5da24a',
+    leaf: '#2e7d32',
+    fruit: '#d9382b',
   },
-  {
-    id: 'pumpkin',
-    name: 'Pumpkin',
-    seed: 8,
+  pumpkin: {
+    key: 'pumpkin',
+    name: '南瓜',
+    price: 8,
     sell: 25,
     grow: 4,
     season: 'autumn',
-    fruits: 1,
-    leaf: '#4a9e3f',
-    dark: '#2e6e2a',
-    fruit: '#ff7f1a',
-    blurb: 'Slow but rich',
+    multi: 1,
+    sprout: '#6aa84f',
+    leaf: '#2e7d32',
+    fruit: '#e8862a',
   },
-];
+};
 
-export function cropById(id) {
-  return CROPS.find((c) => c.id === id) || null;
+/** The seed packets in toolbar order (keys 4-9). */
+export const SEED_ORDER = ['lettuce', 'carrot', 'strawberry', 'sunflower', 'tomato', 'pumpkin'];
+
+/** The four seasons in calendar order. */
+export const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
+
+/** Chinese name of a season key. */
+export const SEASON_NAME = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
+
+/** Which season a day belongs to: days 1-4 spring, 5-8 summer, 9-12 autumn, 13-16 winter. */
+export function seasonOf(day) {
+  if (day <= 4) return 'spring';
+  if (day <= 8) return 'summer';
+  if (day <= 12) return 'autumn';
+  return 'winter';
 }
 
-// Growth stage of a planted plot: 0 sprout, 1 growing, 2 ripe.
-export function stageOf(plot, crop) {
-  if (!crop || !plot.crop) return 0;
-  if (plot.growth >= crop.grow) return 2;
-  if (plot.growth > 0) return 1;
+/**
+ * Growth stage of a planted plot: 0 = just sown, 1 = sprouting, 2 = growing,
+ * 3 = mature (ready to harvest). A plot with no crop has no stage.
+ */
+export function stageOf(plot) {
+  if (!plot.crop) return -1;
+  const crop = CROPS[plot.crop];
+  const p = crop.grow === 0 ? 1 : plot.growth / crop.grow;
+  if (p >= 1) return 3;
+  if (p >= 0.66) return 2;
+  if (p >= 0.34) return 1;
   return 0;
 }
 
-export function isRipe(plot, crop) {
-  return !!crop && !!plot.crop && plot.growth >= crop.grow;
+/** Whether a plot is ready to harvest. */
+export function isMature(plot) {
+  return !!plot.crop && plot.growth >= CROPS[plot.crop].grow;
 }
 
-// How much one watered day is worth for this crop in this season.
-export function growthPerDay(crop, season) {
-  return crop.season === season ? 2 : 1;
-}
-
-// Season names in order; days 1-4 Spring, 5-8 Summer, 9-12 Autumn, 13-16 Winter.
-export const SEASON_NAMES = ['Spring', 'Summer', 'Autumn', 'Winter'];
-
-export function seasonOfDay(day) {
-  return SEASON_NAMES[Math.min(3, Math.max(0, Math.floor((day - 1) / 4)))];
-}
-
-// Short label for a seed packet: name, price and how many the player holds.
-export function packetLabel(crop, held) {
-  return `${crop.name} · ${held} owned`;
-}
-
-// Coins earned per seed coin for a crop that ripens on schedule.
-export function profitPerSeed(crop) {
-  return crop.sell * crop.fruits - crop.seed;
+/** Days of growth a watered day gives in this season (double in the loved season). */
+export function growthPerWateredDay(cropKey, season) {
+  return CROPS[cropKey].season === season ? 2 : 1;
 }
